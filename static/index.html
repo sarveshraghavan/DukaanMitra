@@ -1,0 +1,50 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>DukaanMitra</title>
+<style>
+body{font-family:system-ui,sans-serif;margin:0;background:#fff8ee;color:#2b2118}
+[hidden]{display:none!important}
+main{max-width:720px;margin:auto;padding:16px}h1{margin:.2em 0}small{color:#7a6a5a}
+#mic{width:110px;height:110px;border-radius:50%;border:0;background:#d9480f;color:#fff;font-size:42px;cursor:pointer;display:block;margin:12px auto}
+#mic.on{animation:p 1s infinite}@keyframes p{50%{box-shadow:0 0 0 18px #d9480f33}}
+.row{display:flex;gap:8px}input,select{padding:10px;border:1px solid #cdb;border-radius:8px;font-size:16px}input{flex:1}
+button.b{padding:10px 14px;border:0;border-radius:8px;background:#2b8a3e;color:#fff;font-size:16px;cursor:pointer}
+button.x{background:#868e96}.card{background:#fff;border-radius:12px;padding:12px;margin:12px 0;box-shadow:0 1px 4px #0002}
+#say{font-size:18px;min-height:1.4em}.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;text-align:center}
+.grid b{display:block;font-size:20px}table{width:100%;border-collapse:collapse}td{padding:6px;border-bottom:1px solid #eee}td+td{text-align:right}
+</style></head><body><main>
+<h1>🛒 DukaanMitra</h1><small>Pesunga, ledger update aagum · Speak in Tamil / Tanglish</small>
+<button id="mic" aria-label="Speak">🎤</button>
+<div class="row"><select id="lang"><option value="ta-IN">தமிழ்</option><option value="en-IN">English</option></select>
+<input id="txt" placeholder="Ravi 500 goods 200 kudutharu · Ravi reminder anuppu · undo"><button class="b" id="go">Send</button></div>
+<div class="card"><small id="heard"></small><div id="say">Mic ah thotchu pesunga.</div>
+<a id="wa" hidden target="_blank" class="b x" style="display:inline-block;padding:10px;color:#fff;background:#25d366;margin-top:8px;text-decoration:none">📲 WhatsApp la anuppu</a>
+<div id="act" hidden class="row" style="margin-top:8px"><button class="b" id="yes">✔ Aama</button><button class="b x" id="no">✖ Illa</button></div></div>
+<div class="card"><div class="grid" id="sum"></div></div>
+<div class="card"><b>Kadan list</b><table id="cust"></table></div>
+<div class="card"><b>Recent</b> <a href="/api/export.csv" style="float:right">⬇ Export CSV</a><table id="rec"></table></div>
+</main><script>
+const $=s=>document.querySelector(s);let pending=null;
+const esc=s=>String(s??"").replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));
+const post=(u,b)=>fetch(u,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b)}).then(r=>r.json());
+function say(t){$("#say").textContent=t;if(!window.speechSynthesis)return;speechSynthesis.cancel();
+ const u=new SpeechSynthesisUtterance(t);u.lang="en-IN";speechSynthesis.speak(u)}
+function setPending(d){pending=d;$("#act").hidden=!d}
+async function commit(){const r=await post("/api/commit",pending);setPending(null);say(r.say);load()}
+async function handle(t){$("#heard").textContent="“"+t+"”";
+ if(pending){if(/aama|ama|sari|yes|ok|confirm|ஆமா|சரி/i.test(t))return commit();
+  if(/illa|vendam|no|cancel|இல்ல|வேண்டாம்/i.test(t)){setPending(null);return say("Sari, cancel pannitten.")}}
+ const r=await post("/api/parse",{text:t});setPending(r.draft||null);$("#wa").hidden=!r.link;if(r.link)$("#wa").href=r.link;say(r.say)}
+function listen(){const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+ if(!SR)return say("Indha browser la voice illa. Chrome use pannunga, illana type pannunga.");
+ const rec=new SR();rec.lang=$("#lang").value;rec.onresult=e=>handle(e.results[0][0].transcript);
+ rec.onend=()=>$("#mic").classList.remove("on");rec.onerror=()=>say("Kekala, thirumba sollunga.");
+ $("#mic").classList.add("on");rec.start()}
+async function load(){const d=await (await fetch("/api/ledger")).json(),s=d.summary;
+ $("#sum").innerHTML=[["Sales",s.sales],["Vasool",s.collected],["Selavu",s.expenses],["Kadan",s.outstanding]]
+  .map(([k,v])=>`<div><small>${k}</small><b>₹${v}</b></div>`).join("");
+ $("#cust").innerHTML=d.customers.map(c=>`<tr><td>${esc(c.customer)}</td><td>₹${c.bal}</td></tr>`).join("")||"<tr><td>Kadan illa 🎉</td></tr>";
+ $("#rec").innerHTML=d.recent.map(r=>`<tr><td>${esc(r.kind)} · ${esc(r.customer||"-")}</td><td>₹${r.total||r.paid}</td></tr>`).join("")}
+$("#mic").onclick=listen;$("#yes").onclick=commit;$("#no").onclick=()=>{setPending(null);say("Cancel pannitten.")};
+$("#go").onclick=()=>{const t=$("#txt").value.trim();if(t){handle(t);$("#txt").value=""}};
+$("#txt").onkeydown=e=>{if(e.key==="Enter")$("#go").click()};load();
+</script></body></html>
