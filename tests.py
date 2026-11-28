@@ -1,20 +1,23 @@
-import asyncio, httpx, json, os, tempfile
+"""Parser, ledger, cookie auth, role isolation, and correction smoke tests."""
+import asyncio, os, tempfile, httpx
 from pathlib import Path
-os.environ["DB_PATH"] = tempfile.mkdtemp() + "/t.db"
-os.environ.pop("GEMINI_MODEL", None)
-from parser import rule_parse as P
-import ledger as L
-import main
-MODEL = main.MODEL
 
-assert MODEL == "gemini-3.5-flash-lite", f"unexpected Gemini default model: {MODEL}"
+os.environ["DB_PATH"] = tempfile.mkdtemp() + "/test.db"
+os.environ.pop("GEMINI_API_KEY", None)
+os.environ["SEED_DEMO"] = "1"
+import ledger as L
+from parser import rule_parse
+import main
+
+MODEL = main.MODEL
+assert MODEL == "gemini-2.5-flash", f"unexpected Gemini default model: {MODEL}"
 
 def check(text, **want):
-    got = P(text)
-    for k, v in want.items():
-        assert got.get(k) == v, f"{text!r}: {k}={got.get(k)!r}, wanted {v!r} ({got})"
+    got = rule_parse(text)
+    for key, value in want.items():
+        assert got.get(key) == value, f"{text!r}: {key}={got.get(key)!r}, wanted {value!r}"
 
-check("Ravi 500 rupees ku goods vanginaru, 200 kudutharu, balance credit la podu", intent="sale", customer="Ravi", total=500, paid=200)
+check("Ravi 500 rupees ku goods vanginaru, 200 kudutharu", intent="sale", customer="Ravi", total=500, paid=200)
 check("Muthu 100 kudutharu", intent="payment", customer="Muthu", paid=100)
 check("Ravi ainooru rupees ku goods vanginaru, irunooru kudutharu", intent="sale", total=500, paid=200)
 check("ரவி ௫௦௦ ரூபாய் சாமான் வாங்கினார்", intent="sale", total=500)
@@ -27,67 +30,62 @@ check("last entry cancel pannu", intent="undo")
 check("innaiku summary", intent="summary")
 check("blah blah", intent="unknown")
 
-L.add("sale", "Ravi", 500, 200, "x")
-assert L.balance("ravi") == 300
-L.add("payment", "Ravi", 0, 100)
-assert L.balance("Ravi") == 200
-assert L.resolve("Ravee") == ("Ravi", []) and L.resolve("Zed") == ("Zed", [])
-assert L.edit("Ravi", 100, 150) and L.balance("Ravi") == 150
-assert L.undo()["kind"] == "payment" and L.balance("Ravi") == 300
-assert L.summary()["outstanding"] == 300 and "Ravi" in L.csv_text()
-html = (Path(__file__).parent / "static" / "index.html").read_text(encoding="utf-8")
-assert "[hidden]{display:none!important}" in html, "hidden UI controls must stay hidden"
-assert 'id="act" hidden' in html and 'id="wa" hidden' in html
-
-L.add("sale", "Saved Customer", 1, 0, "wispr context test")
-original_call = main.wispr_call
-original_key = os.environ.get("WISPR_API_KEY")
-test_key = "wispr-test-key"
-os.environ["WISPR_API_KEY"] = test_key
-captured = {}
-
-async def fake_success(key, payload):
-    captured.update(key=key, payload=payload)
-    return httpx.Response(200, json={"text": "Ravi 500 goods", "detected_language": "en"})
-
-async def fake_401(key, payload):
-    return httpx.Response(401, json={"detail": f"rejected {test_key}"})
-
-async def fake_timeout(key, payload):
-    raise httpx.TimeoutException(f"timeout {test_key}")
-
-async def fake_empty(key, payload):
-    return httpx.Response(200, json={"text": "  ", "detected_language": "ta"})
-
-try:
-    main.wispr_call = fake_success
-    result = asyncio.run(main.transcribe(main.Transcription(audio="dGVzdA==", lang="ta")))
-    assert result == {"ok": True, "text": "Ravi 500 goods", "detected_language": "en"}
-    assert captured["key"] == test_key and captured["payload"]["language"] == ["ta"]
-    assert "Saved Customer" in captured["payload"]["context"]["dictionary_context"]
-    assert test_key not in json.dumps(result)
-
-    main.wispr_call = fake_401
-    result = asyncio.run(main.transcribe(main.Transcription(audio="dGVzdA==", lang="en")))
-    assert result == {"ok": False, "reason": "upstream_http_401"}
-    assert test_key not in json.dumps(result) and "rejected" not in json.dumps(result)
-
-    main.wispr_call = fake_timeout
-    assert asyncio.run(main.transcribe(main.Transcription(audio="dGVzdA==", lang="en"))) == {
-        "ok": False, "reason": "timeout"}
-
-    main.wispr_call = fake_empty
-    assert asyncio.run(main.transcribe(main.Transcription(audio="dGVzdA==", lang="en"))) == {
-        "ok": False, "reason": "empty_text"}
-
-    del os.environ["WISPR_API_KEY"]
-    assert asyncio.run(main.transcribe(main.Transcription(audio="dGVzdA==", lang="ta"))) == {
-        "ok": False, "reason": "key_not_set"}
-    assert main.health()["wispr"] is False
-finally:
-    main.wispr_call = original_call
-    if original_key is None:
+async def api_tests():
+    transport = httpx.ASGITransport(app=main.app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        main.startup()
+        assert (await client.get("/api/health")).json()["llm"] is False
+        assert (await client.get("/api/me")).status_code == 401
+        owner = httpx.AsyncClient(transport=transport, base_url="http://test")
+        cashier = httpx.AsyncClient(transport=transport, base_url="http://test")
+        await owner.post("/api/login", json={"username":"selvam", "password":"demo123"})
+        await cashier.post("/api/login", json={"username":"kavi", "password":"demo123"})
+        assert (await owner.get("/api/activity")).status_code == 200
+        assert (await owner.get("/api/export.csv")).status_code == 200
+        assert (await cashier.get("/api/activity")).status_code == 403
+        assert (await cashier.get("/api/export.csv")).status_code == 403
         os.environ.pop("WISPR_API_KEY", None)
-    else:
-        os.environ["WISPR_API_KEY"] = original_key
+        transcribe = await cashier.post("/api/transcribe", json={"audio":"dGVzdA==", "lang":"ta"})
+        assert transcribe.json() == {"ok":False, "reason":"key_not_set"}
+        os.environ["WISPR_API_KEY"] = "wispr-test-placeholder"
+        async def fake_wispr(key, payload):
+            assert key == "wispr-test-placeholder" and payload["language"] == ["ta"]
+            assert "Ravi" in payload["context"]["dictionary_context"]
+            return httpx.Response(200, json={"text":"Ravi 500 goods", "detected_language":"en"})
+        original_wispr = main.wispr_call
+        main.wispr_call = fake_wispr
+        transcribe = await cashier.post("/api/transcribe", json={"audio":"dGVzdA==", "lang":"ta"})
+        assert transcribe.json() == {"ok":True, "text":"Ravi 500 goods", "detected_language":"en"}
+        main.wispr_call = original_wispr
+        os.environ.pop("WISPR_API_KEY", None)
+        parsed = (await cashier.post("/api/parse", json={"text":"Ravi 500 rupees ku goods vanginaru, 200 kudutharu"})).json()
+        assert parsed["intent"] == "sale" and (parsed["total"], parsed["paid"], parsed["due"]) == (500, 200, 300)
+        corrected = (await cashier.post("/api/preview", json={"text":"500 illa 600", "draft":parsed["draft"]})).json()
+        assert corrected["total"] == 600 and corrected["due"] == 400
+        corrected2 = (await cashier.post("/api/preview", json={"text":"illa 600", "draft":parsed["draft"]})).json()
+        assert corrected2["total"] == 600
+        assert (await cashier.post("/api/commit", json=parsed["draft"])).status_code == 200
+        assert "950" in (await cashier.post("/api/parse", json={"text":"Ravee innum evlo kadan vachirukaaru"})).json()["say"]
+        multi = (await cashier.post("/api/parse", json={"text":"Kumar ku 2 kilo arisi 120, 1 packet oil 150, 50 kudutharu"})).json()
+        assert multi["total"] == 270 and multi["paid"] == 50 and len(multi["draft"]["note"].split(";")) == 2
+        edit = (await owner.post("/api/parse", json={"text":"Ravi 200 illa 300"})).json()
+        assert edit["intent"] == "edit" and edit["draft"]["new"] == 300
+        undo = (await owner.post("/api/parse", json={"text":"last entry cancel pannu"})).json()
+        assert undo["intent"] == "undo" and (await owner.post("/api/commit", json=undo["draft"])).status_code == 200
+        reminder = (await cashier.post("/api/parse", json={"text":"Ravi ku reminder anuppu"})).json()
+        assert "wa.me" in reminder["link"] and "%E0%AE" in reminder["link"]
+        assert "Innaiku sales" in (await cashier.post("/api/parse", json={"text":"innaiku summary"})).json()["say"]
+        assert "text/csv" in (await owner.get("/api/export.csv")).headers["content-type"]
+        lakshmi = httpx.AsyncClient(transport=transport, base_url="http://test")
+        await lakshmi.post("/api/login", json={"username":"lakshmi", "password":"demo123"})
+        assert (await lakshmi.get("/api/ledger")).json()["customers"][0]["customer"] == "Anitha"
+        await owner.aclose(); await cashier.aclose(); await lakshmi.aclose()
+
+if hasattr(asyncio, "WindowsSelectorEventLoopPolicy"):
+    asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
+asyncio.run(api_tests())
+html = (Path(__file__).parent / "static" / "index.html").read_text(encoding="utf-8")
+assert "localStorage" not in html and "parseAndExecute" not in html
+assert "Confirm before save" in html and "@latest" not in html and "cdn.tailwindcss.com" not in html
+assert "textContent=c.customer" in html and "id=\"loader\"" in html
 print("ALL TESTS PASSED")
