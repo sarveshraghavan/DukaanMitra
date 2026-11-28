@@ -3,6 +3,10 @@ Voice-first ledger for kirana shops (Tamil/Tanglish). Run: `docker compose up --
 Works with no keys (rule-based parser). Set GEMINI_API_KEY in `.env` for LLM parsing.
 Try: "Ravi 500 rupees ku goods vanginaru, 200 kudutharu" → "aama" → "Ravi innum evlo kadan?"
 
+### Voice input
+
+With `WISPR_API_KEY` set in `.env`, the mic records 16 kHz WAV audio and sends it to Wispr Flow through the backend. Without a key, or if Wispr fails, the browser's SpeechRecognition is used automatically. The key is never sent to the browser.
+
 Features: voice ledger, multi-item bills ("Kumar ku 2 kilo arisi 120, 1 packet oil 150, 50 kudutharu"), Tamil number words,
 fuzzy customer names, undo / edit ("Ravi 200 illa 300"), WhatsApp reminders, spoken daily summary, CSV export.
 Tests: `python tests.py` (no server or keys needed).

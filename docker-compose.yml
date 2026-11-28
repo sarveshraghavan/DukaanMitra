@@ -6,6 +6,7 @@ services:
     environment:
       - GEMINI_API_KEY=${GEMINI_API_KEY:-}
       - GEMINI_MODEL=${GEMINI_MODEL:-gemini-3.5-flash-lite}
+      - WISPR_API_KEY=${WISPR_API_KEY:-}
     volumes:
       - ledger:/data
 volumes:

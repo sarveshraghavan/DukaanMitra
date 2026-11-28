@@ -6,6 +6,7 @@ body{font-family:system-ui,sans-serif;margin:0;background:#fff8ee;color:#2b2118}
 main{max-width:720px;margin:auto;padding:16px}h1{margin:.2em 0}small{color:#7a6a5a}
 #mic{width:110px;height:110px;border-radius:50%;border:0;background:#d9480f;color:#fff;font-size:42px;cursor:pointer;display:block;margin:12px auto}
 #mic.on{animation:p 1s infinite}@keyframes p{50%{box-shadow:0 0 0 18px #d9480f33}}
+#modes{display:flex;justify-content:center;gap:10px;margin:-6px 0 12px}
 .row{display:flex;gap:8px}input,select{padding:10px;border:1px solid #cdb;border-radius:8px;font-size:16px}input{flex:1}
 button.b{padding:10px 14px;border:0;border-radius:8px;background:#2b8a3e;color:#fff;font-size:16px;cursor:pointer}
 button.x{background:#868e96}.card{background:#fff;border-radius:12px;padding:12px;margin:12px 0;box-shadow:0 1px 4px #0002}
@@ -14,6 +15,7 @@ button.x{background:#868e96}.card{background:#fff;border-radius:12px;padding:12p
 </style></head><body><main>
 <h1>🛒 DukaanMitra</h1><small>Pesunga, ledger update aagum · Speak in Tamil / Tanglish</small>
 <button id="mic" aria-label="Speak">🎤</button>
+<div id="modes"><small id="voiceMode">Browser voice</small><small id="aiMode">Basic mode</small></div>
 <div class="row"><select id="lang"><option value="ta-IN">தமிழ்</option><option value="en-IN">English</option></select>
 <input id="txt" placeholder="Ravi 500 goods 200 kudutharu · Ravi reminder anuppu · undo"><button class="b" id="go">Send</button></div>
 <div class="card"><small id="heard"></small><div id="say">Mic ah thotchu pesunga.</div>
@@ -23,7 +25,8 @@ button.x{background:#868e96}.card{background:#fff;border-radius:12px;padding:12p
 <div class="card"><b>Kadan list</b><table id="cust"></table></div>
 <div class="card"><b>Recent</b> <a href="/api/export.csv" style="float:right">⬇ Export CSV</a><table id="rec"></table></div>
 </main><script>
-const $=s=>document.querySelector(s);let pending=null;
+const $=s=>document.querySelector(s);let pending=null,wisprEnabled=false,wisprBusy=false,wisprRecording=false;
+let micStream=null,audioContext=null,micSource=null,audioProcessor=null,pcmChunks=[],silenceTimer=null,maxTimer=null,lastSound=0;
 const esc=s=>String(s??"").replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));
 const post=(u,b)=>fetch(u,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b)}).then(r=>r.json());
 function say(t){$("#say").textContent=t;if(!window.speechSynthesis)return;speechSynthesis.cancel();
@@ -34,11 +37,46 @@ async function handle(t){$("#heard").textContent="“"+t+"”";
  if(pending){if(/aama|ama|sari|yes|ok|confirm|ஆமா|சரி/i.test(t))return commit();
   if(/illa|vendam|no|cancel|இல்ல|வேண்டாம்/i.test(t)){setPending(null);return say("Sari, cancel pannitten.")}}
  const r=await post("/api/parse",{text:t});setPending(r.draft||null);$("#wa").hidden=!r.link;if(r.link)$("#wa").href=r.link;say(r.say)}
-function listen(){const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+function listenBrowser(){const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
  if(!SR)return say("Indha browser la voice illa. Chrome use pannunga, illana type pannunga.");
  const rec=new SR();rec.lang=$("#lang").value;rec.onresult=e=>handle(e.results[0][0].transcript);
  rec.onend=()=>$("#mic").classList.remove("on");rec.onerror=()=>say("Kekala, thirumba sollunga.");
  $("#mic").classList.add("on");rec.start()}
+function browserFallback(){const message="Browser voice use pannuren. Thirumba pesunga.";$("#say").textContent=message;
+ if(!window.speechSynthesis)return listenBrowser();speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(message);u.lang="en-IN";
+ u.onend=()=>listenBrowser();u.onerror=()=>listenBrowser();speechSynthesis.speak(u)}
+function releaseCapture(){clearInterval(silenceTimer);clearTimeout(maxTimer);silenceTimer=maxTimer=null;
+ if(audioProcessor){audioProcessor.onaudioprocess=null;try{audioProcessor.disconnect()}catch{}}
+ if(micSource){try{micSource.disconnect()}catch{}}if(micStream)micStream.getTracks().forEach(t=>t.stop());
+ if(audioContext)audioContext.close().catch(()=>{});micStream=audioContext=micSource=audioProcessor=null;$("#mic").classList.remove("on")}
+function makeWav(chunks,rate){const count=chunks.reduce((n,c)=>n+c.length,0),input=new Float32Array(count);let at=0;
+ for(const c of chunks){input.set(c,at);at+=c.length}const step=rate/16000,length=Math.floor(input.length/step),pcm=new Int16Array(length);
+ for(let i=0;i<length;i++){const pos=i*step,left=Math.floor(pos),frac=pos-left,sample=input[left]*(1-frac)+(input[Math.min(left+1,input.length-1)]||0)*frac;
+  const clamped=Math.max(-1,Math.min(1,sample));pcm[i]=clamped<0?clamped*32768:clamped*32767}
+ const wav=new ArrayBuffer(44+pcm.length*2),view=new DataView(wav),write=(o,s)=>{for(let i=0;i<s.length;i++)view.setUint8(o+i,s.charCodeAt(i))};
+ write(0,"RIFF");view.setUint32(4,36+pcm.length*2,true);write(8,"WAVE");write(12,"fmt ");view.setUint32(16,16,true);
+ view.setUint16(20,1,true);view.setUint16(22,1,true);view.setUint32(24,16000,true);view.setUint32(28,32000,true);
+ view.setUint16(32,2,true);view.setUint16(34,16,true);write(36,"data");view.setUint32(40,pcm.length*2,true);
+ for(let i=0;i<pcm.length;i++)view.setInt16(44+i*2,pcm[i],true);const bytes=new Uint8Array(wav);let binary="";
+ for(let i=0;i<bytes.length;i+=0x8000)binary+=String.fromCharCode(...bytes.subarray(i,i+0x8000));return btoa(binary)}
+async function stopWispr(){if(!wisprRecording)return;wisprRecording=false;const rate=audioContext?.sampleRate||48000,chunks=pcmChunks;pcmChunks=[];releaseCapture();
+ try{if(!chunks.length)throw Error("empty audio");const audio=makeWav(chunks,rate),lang=$("#lang").value.startsWith("ta")?"ta":"en";
+  const r=await post("/api/transcribe",{audio,lang});if(!r.ok)throw Error("transcription failed");wisprBusy=false;handle(r.text)}
+ catch{wisprBusy=false;browserFallback()}}
+async function startWispr(){wisprBusy=true;
+ try{const getMedia=navigator.mediaDevices?.getUserMedia;if(!getMedia)throw Error("microphone unavailable");
+  micStream=await getMedia.call(navigator.mediaDevices,{audio:{channelCount:1,echoCancellation:true}});
+  const Audio=window.AudioContext||window.webkitAudioContext;if(!Audio)throw Error("audio context unavailable");
+  audioContext=new Audio();micSource=audioContext.createMediaStreamSource(micStream);audioProcessor=audioContext.createScriptProcessor(4096,1,1);
+  const quiet=audioContext.createGain();quiet.gain.value=0;audioProcessor.onaudioprocess=e=>{if(!wisprRecording)return;const data=e.inputBuffer.getChannelData(0);pcmChunks.push(new Float32Array(data));
+   let power=0;for(let i=0;i<data.length;i++)power+=data[i]*data[i];if(Math.sqrt(power/data.length)>.015)lastSound=Date.now()};
+  micSource.connect(audioProcessor);audioProcessor.connect(quiet);quiet.connect(audioContext.destination);wisprRecording=true;lastSound=Date.now();$("#mic").classList.add("on");
+  $("#say").textContent="Pesunga... mudichitu mic ah thodunga.";silenceTimer=setInterval(()=>{if(Date.now()-lastSound>=8000)stopWispr()},250);maxTimer=setTimeout(stopWispr,15000)}
+ catch{releaseCapture();wisprBusy=false;browserFallback()}}
+async function listen(){if(wisprEnabled){if(wisprRecording){stopWispr();return}if(wisprBusy)return;return startWispr()}listenBrowser()}
+async function loadModes(){try{const d=await(await fetch("/api/health")).json();wisprEnabled=!!d.wispr;
+  $("#voiceMode").textContent=wisprEnabled?"Wispr voice":"Browser voice";$("#aiMode").textContent=d.llm?"AI parsing":"Basic mode"}
+ catch{wisprEnabled=false;$("#voiceMode").textContent="Browser voice";$("#aiMode").textContent="Basic mode"}}
 async function load(){const d=await (await fetch("/api/ledger")).json(),s=d.summary;
  $("#sum").innerHTML=[["Sales",s.sales],["Vasool",s.collected],["Selavu",s.expenses],["Kadan",s.outstanding]]
   .map(([k,v])=>`<div><small>${k}</small><b>₹${v}</b></div>`).join("");
@@ -46,5 +84,5 @@ async function load(){const d=await (await fetch("/api/ledger")).json(),s=d.summ
  $("#rec").innerHTML=d.recent.map(r=>`<tr><td>${esc(r.kind)} · ${esc(r.customer||"-")}</td><td>₹${r.total||r.paid}</td></tr>`).join("")}
 $("#mic").onclick=listen;$("#yes").onclick=commit;$("#no").onclick=()=>{setPending(null);say("Cancel pannitten.")};
 $("#go").onclick=()=>{const t=$("#txt").value.trim();if(t){handle(t);$("#txt").value=""}};
-$("#txt").onkeydown=e=>{if(e.key==="Enter")$("#go").click()};load();
+$("#txt").onkeydown=e=>{if(e.key==="Enter")$("#go").click()};load();loadModes();
 </script></body></html>
