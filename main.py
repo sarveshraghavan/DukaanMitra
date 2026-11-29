@@ -60,7 +60,7 @@ class Transcription(BaseModel):
 
 @app.on_event("startup")
 def startup():
-    L.initialize(seed_demo=os.getenv("SEED_DEMO", "1") != "0")
+    L.initialize(seed_demo=os.getenv("SEED_DEMO", "0") == "1")
 
 
 def current_user(request: Request):
@@ -216,9 +216,14 @@ def parse_correction(text, draft, user):
         return None
     data = draft.model_dump(); data[target] = replacement
     updated = Draft(**data)
+    balance_after = None
+    if updated.customer:
+        old_balance = L.balance(updated.customer, user["shop_id"])
+        balance_after = L.n(old_balance + updated.total - updated.paid)
     return {"intent": updated.intent, "draft": updated.model_dump(), "say": reply_for(updated, [], user),
             "total": updated.total, "paid": updated.paid,
-            "due": L.n(updated.total - updated.paid)}
+            "due": L.n(updated.total - updated.paid) if updated.intent == "sale" else 0,
+            "balance_after": balance_after}
 
 
 @app.post("/api/preview")
@@ -270,7 +275,13 @@ async def parse(body: Text, request: Request):
     note = "; ".join(f"{i.get('qty')} {i.get('unit')} {i.get('name')} ₹{i.get('price')}" for i in items) or body.text
     d = Draft(intent=it, customer=name if it != "expense" else None, total=total, paid=paid, note=note)
     due = L.n(total - paid)
-    return {"intent": it, "draft": d.model_dump(), "say": fuzzy + reply_for(d, items, user), "total": L.n(total), "paid": L.n(paid), "due": due}
+    balance_after = None
+    if name and it in ("sale", "payment"):
+        old_balance = L.balance(name, user["shop_id"])
+        balance_after = L.n(old_balance + total - paid)
+    return {"intent": it, "draft": d.model_dump(), "say": fuzzy + reply_for(d, items, user),
+            "total": L.n(total), "paid": L.n(paid), "due": due if it == "sale" else 0,
+            "balance_after": balance_after}
 
 
 @app.post("/api/commit")
@@ -304,7 +315,7 @@ def export(request: Request):
 
 @app.get("/api/health")
 def health():
-    return {"ok": True, "llm": bool(os.getenv("GEMINI_API_KEY")), "wispr": bool(os.getenv("WISPR_API_KEY")), "demo": os.getenv("SEED_DEMO", "1") != "0"}
+    return {"ok": True, "llm": bool(os.getenv("GEMINI_API_KEY")), "wispr": bool(os.getenv("WISPR_API_KEY")), "demo": os.getenv("SEED_DEMO", "0") == "1"}
 
 
 app.mount("/", StaticFiles(directory=os.path.join(os.path.dirname(__file__), "static"), html=True))

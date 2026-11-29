@@ -7,7 +7,7 @@ services:
       - GEMINI_API_KEY=${GEMINI_API_KEY:-}
       - GEMINI_MODEL=${GEMINI_MODEL:-gemini-2.5-flash}
       - WISPR_API_KEY=${WISPR_API_KEY:-}
-      - SEED_DEMO=${SEED_DEMO:-1}
+      - SEED_DEMO=${SEED_DEMO:-0}
     volumes:
       - ledger:/data
 volumes:

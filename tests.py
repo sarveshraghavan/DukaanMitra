@@ -9,6 +9,15 @@ import ledger as L
 from parser import rule_parse
 import main
 
+original_db = L.DB
+L.DB = tempfile.mkdtemp() + "/fresh.db"
+L.ensure_schema()
+L.initialize(seed_demo=False)
+with L.db() as fresh:
+    assert fresh.execute("SELECT COUNT(*) FROM shops").fetchone()[0] == 0
+    assert fresh.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 0
+L.DB = original_db
+
 MODEL = main.MODEL
 assert MODEL == "gemini-2.5-flash", f"unexpected Gemini default model: {MODEL}"
 
@@ -59,9 +68,9 @@ async def api_tests():
         main.wispr_call = original_wispr
         os.environ.pop("WISPR_API_KEY", None)
         parsed = (await cashier.post("/api/parse", json={"text":"Ravi 500 rupees ku goods vanginaru, 200 kudutharu"})).json()
-        assert parsed["intent"] == "sale" and (parsed["total"], parsed["paid"], parsed["due"]) == (500, 200, 300)
+        assert parsed["intent"] == "sale" and (parsed["total"], parsed["paid"], parsed["due"], parsed["balance_after"]) == (500, 200, 300, 950)
         corrected = (await cashier.post("/api/preview", json={"text":"500 illa 600", "draft":parsed["draft"]})).json()
-        assert corrected["total"] == 600 and corrected["due"] == 400
+        assert corrected["total"] == 600 and corrected["due"] == 400 and corrected["balance_after"] == 1050
         corrected2 = (await cashier.post("/api/preview", json={"text":"illa 600", "draft":parsed["draft"]})).json()
         assert corrected2["total"] == 600
         assert (await cashier.post("/api/commit", json=parsed["draft"])).status_code == 200
@@ -79,6 +88,8 @@ async def api_tests():
         lakshmi = httpx.AsyncClient(transport=transport, base_url="http://test")
         await lakshmi.post("/api/login", json={"username":"lakshmi", "password":"demo123"})
         assert (await lakshmi.get("/api/ledger")).json()["customers"][0]["customer"] == "Anitha"
+        os.environ["SEED_DEMO"] = "0"
+        assert (await client.get("/api/health")).json()["demo"] is False
         await owner.aclose(); await cashier.aclose(); await lakshmi.aclose()
 
 if hasattr(asyncio, "WindowsSelectorEventLoopPolicy"):
@@ -86,6 +97,8 @@ if hasattr(asyncio, "WindowsSelectorEventLoopPolicy"):
 asyncio.run(api_tests())
 html = (Path(__file__).parent / "static" / "index.html").read_text(encoding="utf-8")
 assert "localStorage" not in html and "parseAndExecute" not in html
-assert "Confirm before save" in html and "@latest" not in html and "cdn.tailwindcss.com" not in html
-assert "textContent=c.customer" in html and "id=\"loader\"" in html
+assert "Confirm before save" in html and "Total balance after saving" in html
+assert "@latest" not in html and "cdn.tailwindcss.com" not in html
+assert "textContent=c.customer" in html and "id=\"dBalance\"" in html and "id=\"loader\"" in html
+assert "onclick=" not in html
 print("ALL TESTS PASSED")

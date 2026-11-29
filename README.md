@@ -10,3 +10,10 @@ With `WISPR_API_KEY` set in `.env`, the mic records 16 kHz WAV audio and sends i
 Features: voice ledger, multi-item bills ("Kumar ku 2 kilo arisi 120, 1 packet oil 150, 50 kudutharu"), Tamil number words,
 fuzzy customer names, undo / edit ("Ravi 200 illa 300"), WhatsApp reminders, spoken daily summary, CSV export.
 Tests: `python tests.py` (no server or keys needed).
+
+
+### Demo data and real shops
+
+Fresh installs do not create demo users or seeded ledger rows. To opt into the demo account set `SEED_DEMO=1` before starting. Demo credentials are `selvam` / `demo123` (owner) and `kavi` / `demo123` (cashier); never use demo seeding for real shop data. Create a shop through the sign-in screen instead.
+
+`SEED_DEMO=0` prevents demo seeding on a fresh database. It does not delete or change demo accounts already stored in the named Docker volume; preserve or migrate existing data deliberately before using that volume for a real shop.
