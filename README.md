@@ -26,7 +26,7 @@ Open **http://localhost:3000** in **Chrome** (needed for the microphone).
 
 ## Live demo
 
-**URL:** `https://<your-service>.onrender.com`
+**URL:** [https://dukaanmitra.onrender.com](https://dukaanmitra.onrender.com)
 
 Demo logins:
 
