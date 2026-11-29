@@ -1,7 +1,6 @@
 """DukaanMitra API: cookie-authenticated, shop-scoped voice ledger."""
 import json
 import os
-from typing import Literal
 from urllib.parse import quote
 
 import httpx
@@ -16,8 +15,6 @@ from prompt import SYSTEM_PROMPT
 
 MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
 SHOP = os.getenv("SHOP_NAME", "DukaanMitra")
-WISPR_URL = "https://platform-api.wisprflow.ai/api/v1/dash/api"
-WISPR_MAX_AUDIO_CHARS = 25 * 1024 * 1024
 INTENTS = {"sale", "payment", "expense", "query", "summary", "remind", "undo", "edit", "unknown"}
 app = FastAPI(title="DukaanMitra")
 
@@ -52,11 +49,6 @@ class Registration(Credentials):
 
 class Cashier(Credentials):
     pass
-
-class Transcription(BaseModel):
-    audio: str
-    lang: Literal["ta", "en"]
-
 
 @app.on_event("startup")
 def startup():
@@ -136,39 +128,6 @@ def add_cashier(body: Cashier, request: Request):
 def get_activity(request: Request):
     user = current_user(request); owner(user)
     return {"activity": L.activity(user["shop_id"])}
-
-
-async def wispr_call(key, payload):
-    async with httpx.AsyncClient(timeout=15) as h:
-        return await h.post(WISPR_URL, headers={"Authorization": f"Bearer {key}"}, json=payload)
-
-
-@app.post("/api/transcribe")
-async def transcribe(body: Transcription, request: Request):
-    user = current_user(request)
-    if len(body.audio) > WISPR_MAX_AUDIO_CHARS:
-        return {"ok": False, "reason": "too_large"}
-    key = os.getenv("WISPR_API_KEY")
-    if not key:
-        return {"ok": False, "reason": "key_not_set"}
-    c = L.db()
-    try:
-        names = [r[0] for r in c.execute("SELECT DISTINCT customer FROM txns WHERE shop_id=? AND customer IS NOT NULL ORDER BY customer LIMIT 100", (user["shop_id"],))]
-    finally:
-        c.close()
-    try:
-        response = await wispr_call(key, {"audio": body.audio, "language": [body.lang], "context": {"dictionary_context": names}})
-    except httpx.TimeoutException:
-        return {"ok": False, "reason": "timeout"}
-    except httpx.HTTPError:
-        return {"ok": False, "reason": "network_error"}
-    if response.status_code != 200:
-        return {"ok": False, "reason": f"upstream_http_{response.status_code}"}
-    try:
-        result = response.json(); text = str(result.get("text") or "").strip()
-    except (ValueError, AttributeError):
-        return {"ok": False, "reason": "invalid_response"}
-    return {"ok": bool(text), "text": text, "detected_language": result.get("detected_language")} if text else {"ok": False, "reason": "empty_text"}
 
 
 async def llm_parse(text):
@@ -315,7 +274,7 @@ def export(request: Request):
 
 @app.get("/api/health")
 def health():
-    return {"ok": True, "llm": bool(os.getenv("GEMINI_API_KEY")), "wispr": bool(os.getenv("WISPR_API_KEY")), "demo": os.getenv("SEED_DEMO", "0") == "1"}
+    return {"ok": True, "llm": bool(os.getenv("GEMINI_API_KEY")), "demo": os.getenv("SEED_DEMO", "0") == "1"}
 
 
 app.mount("/", StaticFiles(directory=os.path.join(os.path.dirname(__file__), "static"), html=True))

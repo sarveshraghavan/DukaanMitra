@@ -43,7 +43,7 @@ async def api_tests():
     transport = httpx.ASGITransport(app=main.app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         main.startup()
-        assert (await client.get("/api/health")).json()["llm"] is False
+        assert (await client.get("/api/health")).json() == {"ok":True, "llm":False, "demo":True}
         assert (await client.get("/api/me")).status_code == 401
         owner = httpx.AsyncClient(transport=transport, base_url="http://test")
         cashier = httpx.AsyncClient(transport=transport, base_url="http://test")
@@ -53,20 +53,6 @@ async def api_tests():
         assert (await owner.get("/api/export.csv")).status_code == 200
         assert (await cashier.get("/api/activity")).status_code == 403
         assert (await cashier.get("/api/export.csv")).status_code == 403
-        os.environ.pop("WISPR_API_KEY", None)
-        transcribe = await cashier.post("/api/transcribe", json={"audio":"dGVzdA==", "lang":"ta"})
-        assert transcribe.json() == {"ok":False, "reason":"key_not_set"}
-        os.environ["WISPR_API_KEY"] = "wispr-test-placeholder"
-        async def fake_wispr(key, payload):
-            assert key == "wispr-test-placeholder" and payload["language"] == ["ta"]
-            assert "Ravi" in payload["context"]["dictionary_context"]
-            return httpx.Response(200, json={"text":"Ravi 500 goods", "detected_language":"en"})
-        original_wispr = main.wispr_call
-        main.wispr_call = fake_wispr
-        transcribe = await cashier.post("/api/transcribe", json={"audio":"dGVzdA==", "lang":"ta"})
-        assert transcribe.json() == {"ok":True, "text":"Ravi 500 goods", "detected_language":"en"}
-        main.wispr_call = original_wispr
-        os.environ.pop("WISPR_API_KEY", None)
         parsed = (await cashier.post("/api/parse", json={"text":"Ravi 500 rupees ku goods vanginaru, 200 kudutharu"})).json()
         assert parsed["intent"] == "sale" and (parsed["total"], parsed["paid"], parsed["due"], parsed["balance_after"]) == (500, 200, 300, 950)
         corrected = (await cashier.post("/api/preview", json={"text":"500 illa 600", "draft":parsed["draft"]})).json()

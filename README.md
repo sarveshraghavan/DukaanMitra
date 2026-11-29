@@ -5,7 +5,7 @@ Try: "Ravi 500 rupees ku goods vanginaru, 200 kudutharu" → "aama" → "Ravi in
 
 ### Voice input
 
-With `WISPR_API_KEY` set in `.env`, the mic records 16 kHz WAV audio and sends it to Wispr Flow through the backend. Without a key, or if Wispr fails, the browser's SpeechRecognition is used automatically. The key is never sent to the browser.
+The mic uses browser `SpeechRecognition` with Tamil (`ta-IN`) or English (`en-IN`). If speech recognition is unavailable or permission is declined, type the entry in the text box.
 
 Features: voice ledger, multi-item bills ("Kumar ku 2 kilo arisi 120, 1 packet oil 150, 50 kudutharu"), Tamil number words,
 fuzzy customer names, undo / edit ("Ravi 200 illa 300"), WhatsApp reminders, spoken daily summary, CSV export.
