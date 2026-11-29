@@ -13,8 +13,10 @@ QUERY = ("evlo", "எவ்வளவு", "how much", "kadan", "கடன்", "
 REMIND = ("remind", "ninaivu", "நினைவூட்டு", "anuppu")
 UNDO = r"\b(undo|cancel pannu|last entry|kadaisi entry|thirumba edu)\b|கடைசி"
 STOP = {"rupees", "rupee", "rs", "ku", "kku", "innaiku", "today", "indha", "ippo", "innum",
-        "kilo", "kg", "the", "a"}
-NOISE = {"reminder", "remind", "anuppu", "evlo", "kadan", "summary", "undo", "cancel", "illa"}
+        "kilo", "kg", "the", "a", "number", "phone", "mobile", "whatsapp"}
+NOISE = {"reminder", "remind", "anuppu", "evlo", "kadan", "summary", "undo", "cancel", "illa",
+         "number", "phone", "mobile", "whatsapp"}
+PHONE = re.compile(r"\b(?:number|phone|mobile|whatsapp)\s*(?::|is)?\s*([\d+()\-\[\] ]+)", re.I)
 ITEM = re.compile(r"(\d+(?:\.\d+)?)\s*(kg|kilos?|l|lit(?:re|er)|packet|pkt|pcs|piece|dozen)"
                   r"\s+([a-z\u0B80-\u0BFF]+)\s+(\d+)")
 
@@ -41,6 +43,9 @@ def rule_parse(text):
     if re.search(UNDO, t):
         return dict(intent="undo")
     name = customer_name(t)
+    phone_match = PHONE.search(t)
+    if phone_match:
+        return dict(intent="set_phone", customer=name, phone=phone_match.group(1).strip())
     m = re.search(r"(\d+(?:\.\d+)?)\s*(?:illa|illai|இல்ல|not)\s*(\d+(?:\.\d+)?)", t)
     if m:
         return dict(intent="edit", customer=name, old=float(m.group(1)), new=float(m.group(2)))

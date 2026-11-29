@@ -22,7 +22,7 @@ def ensure_schema():
             c.execute("ALTER TABLE txns ADD COLUMN created_by TEXT")
         c.executescript("""
             CREATE TABLE IF NOT EXISTS shops(
-                id INTEGER PRIMARY KEY, name TEXT NOT NULL, created_at REAL NOT NULL);
+                id INTEGER PRIMARY KEY, name TEXT NOT NULL, created_at REAL NOT NULL, phone TEXT);
             CREATE TABLE IF NOT EXISTS users(
                 id INTEGER PRIMARY KEY, shop_id INTEGER NOT NULL, username TEXT NOT NULL COLLATE NOCASE UNIQUE,
                 password_salt TEXT NOT NULL, password_hash TEXT NOT NULL,
@@ -32,15 +32,39 @@ def ensure_schema():
             CREATE TABLE IF NOT EXISTS activity(
                 id INTEGER PRIMARY KEY, shop_id INTEGER NOT NULL, user_id INTEGER NOT NULL,
                 username TEXT NOT NULL, action TEXT NOT NULL, details TEXT NOT NULL, ts REAL NOT NULL);
+            CREATE TABLE IF NOT EXISTS customer_phones(
+                shop_id INTEGER NOT NULL, name_key TEXT NOT NULL, customer TEXT NOT NULL,
+                phone TEXT NOT NULL, updated_at REAL NOT NULL,
+                PRIMARY KEY(shop_id, name_key));
             CREATE INDEX IF NOT EXISTS ix_txns_shop_customer ON txns(shop_id, customer);
             CREATE INDEX IF NOT EXISTS ix_activity_shop_ts ON activity(shop_id, ts DESC);
         """)
+        shop_cols = {r["name"] for r in c.execute("PRAGMA table_info(shops)")}
+        if "phone" not in shop_cols:
+            c.execute("ALTER TABLE shops ADD COLUMN phone TEXT")
 
 ensure_schema()
 
 def n(x):
     x = float(x or 0)
     return int(x) if x == int(x) else round(x, 2)
+
+def normalize_phone(phone):
+    """Return an Indian WhatsApp number as 91 + ten digits."""
+    value = re.sub(r"[\s\-()\[\]]", "", str(phone or ""))
+    if value.startswith("+91"):
+        value = value[3:]
+    elif value.startswith("0091"):
+        value = value[4:]
+    elif value.startswith("0"):
+        value = value[1:]
+    if not re.fullmatch(r"[6-9][0-9]{9}", value):
+        raise ValueError("Enter a valid 10-digit Indian mobile number starting with 6, 7, 8 or 9.")
+    return "91" + value
+
+def mask_phone(phone):
+    digits = str(phone or "")[-10:]
+    return f"{digits[:5]} xxxxx" if len(digits) == 10 else ""
 
 def _password(password, salt):
     return hashlib.pbkdf2_hmac("sha256", password.encode(), bytes.fromhex(salt), PASSWORD_ROUNDS).hex()
@@ -55,6 +79,35 @@ def create_shop(name, username, password):
                   "VALUES(?,?,?,?,?,?)", (shop_id, username.strip(), salt, _password(password, salt), "owner", now))
         c.execute("UPDATE txns SET shop_id=? WHERE shop_id IS NULL", (shop_id,))
     return shop_id
+
+def shop_phone(shop_id):
+    r = db().execute("SELECT phone FROM shops WHERE id=?", (shop_id,)).fetchone()
+    return r["phone"] if r else None
+
+def set_shop_phone(shop_id, phone):
+    normalized = normalize_phone(phone) if phone else None
+    with db() as c:
+        c.execute("UPDATE shops SET phone=? WHERE id=?", (normalized, shop_id))
+    return normalized
+
+def customer_phone(shop_id, customer):
+    key = customer.strip().lower()
+    r = db().execute("SELECT phone FROM customer_phones WHERE shop_id=? AND name_key=?", (shop_id, key)).fetchone()
+    return r["phone"] if r else None
+
+def set_customer_phone(shop_id, customer, phone):
+    name = customer.strip()
+    if not name:
+        raise ValueError("Customer name is required.")
+    normalized = normalize_phone(phone) if phone else None
+    with db() as c:
+        if normalized is None:
+            c.execute("DELETE FROM customer_phones WHERE shop_id=? AND name_key=?", (shop_id, name.lower()))
+        else:
+            c.execute("INSERT INTO customer_phones(shop_id,name_key,customer,phone,updated_at) VALUES(?,?,?,?,?) "
+                      "ON CONFLICT(shop_id,name_key) DO UPDATE SET customer=excluded.customer,phone=excluded.phone,updated_at=excluded.updated_at",
+                      (shop_id, name.lower(), name, normalized, time.time()))
+    return normalized
 
 def add_user(shop_id, username, password, role="cashier"):
     salt = secrets.token_hex(16)
@@ -103,14 +156,32 @@ def activity(shop_id, limit=100):
         (shop_id, limit))]
 
 def initialize(seed_demo=True):
+    if not seed_demo:
+        return
+    owner_phone = os.getenv("DEMO_OWNER_PHONE", "").strip()
+    customer_phone_value = os.getenv("DEMO_CUSTOMER_PHONE", "").strip()
+    existing_demo = db().execute(
+        "SELECT s.id FROM shops s JOIN users u ON u.shop_id=s.id "
+        "WHERE s.name=? AND u.username=? COLLATE NOCASE AND u.role='owner' LIMIT 1",
+        ("Selvam Stores", "selvam")).fetchone()
+    if existing_demo:
+        if owner_phone:
+            set_shop_phone(existing_demo["id"], owner_phone)
+        if customer_phone_value:
+            set_customer_phone(existing_demo["id"], "Ravi", customer_phone_value)
+        return
     if db().execute("SELECT 1 FROM shops LIMIT 1").fetchone():
         return
     existing = db().execute("SELECT COUNT(*) FROM txns").fetchone()[0]
-    if not seed_demo or existing:
+    if existing:
         return
     now = time.time()
     old = now - 2 * 86400
     selvam = create_shop("Selvam Stores", "selvam", "demo123")
+    if owner_phone:
+        set_shop_phone(selvam, owner_phone)
+    if customer_phone_value:
+        set_customer_phone(selvam, "Ravi", customer_phone_value)
     add_user(selvam, "kavi", "demo123", "cashier")
     lakshmi = create_shop("Lakshmi Stores", "lakshmi", "demo123")
     def seed(shop_id, customer, kind, total, paid, note="demo", ts=old, created_by="selvam"):

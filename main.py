@@ -15,7 +15,7 @@ from prompt import SYSTEM_PROMPT
 
 MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
 SHOP = os.getenv("SHOP_NAME", "DukaanMitra")
-INTENTS = {"sale", "payment", "expense", "query", "summary", "remind", "undo", "edit", "unknown"}
+INTENTS = {"sale", "payment", "expense", "query", "summary", "remind", "undo", "edit", "set_phone", "unknown"}
 app = FastAPI(title="DukaanMitra")
 
 
@@ -31,6 +31,7 @@ class Draft(BaseModel):
     note: str = ""
     old: float = 0
     new: float = 0
+    phone: str | None = None
 
 
 class Preview(BaseModel):
@@ -49,6 +50,15 @@ class Registration(Credentials):
 
 class Cashier(Credentials):
     pass
+
+
+class CustomerPhone(BaseModel):
+    customer: str
+    phone: str = ""
+
+
+class ShopPhone(BaseModel):
+    phone: str = ""
 
 @app.on_event("startup")
 def startup():
@@ -197,7 +207,9 @@ def preview(body: Preview, request: Request):
 @app.post("/api/parse")
 async def parse(body: Text, request: Request):
     user = current_user(request)
-    p = await llm_parse(body.text) or rule_parse(body.text)
+    rules = rule_parse(body.text)
+    # Phone commands contain personal data; parse locally and never send them to Gemini.
+    p = rules if rules.get("intent") == "set_phone" else await llm_parse(body.text) or rules
     it, name, fuzzy = p.get("intent"), p.get("customer"), ""
     unclear = {"intent": "unknown", "say": "Puriyala. Thirumba sollunga, example: Ravi 500 goods, 200 kudutharu."}
     if it == "summary":
@@ -210,7 +222,7 @@ async def parse(body: Text, request: Request):
         d = Draft(intent="undo", note=describe(row))
         return {"intent": it, "draft": d.model_dump(), "say": f"Kadaisi entry, {d.note}, cancel pannalaama?"}
     if it == "expense": owner(user)
-    if it in ("sale", "payment", "query", "remind", "edit") and not name: return unclear
+    if it in ("sale", "payment", "query", "remind", "edit", "set_phone") and not name: return unclear
     if name:
         orig = name; name, amb = L.resolve(name, user["shop_id"])
         if amb: return {"intent": "clarify", "say": " ah illa ".join(amb) + "? Yaar? Peyar sollunga."}
@@ -218,11 +230,24 @@ async def parse(body: Text, request: Request):
         if name.lower() == orig.lower() and not L.balance(name, user["shop_id"]) and orig.lower() not in [str(r[0]).lower() for r in L.db().execute("SELECT customer FROM txns WHERE shop_id=?", (user["shop_id"],))]:
             if it in ("query", "remind"): return {"intent": it, "say": f"{name} indha kadai customer list la illa."}
     if it == "query": return {"intent": it, "say": f"{fuzzy}{name} innum {L.balance(name, user['shop_id'])} rupees kadan vachirukaaru."}
+    if it == "set_phone":
+        try:
+            phone = L.normalize_phone(p.get("phone"))
+        except ValueError as e:
+            raise HTTPException(422, str(e))
+        d = Draft(intent="set_phone", customer=name, phone=str(p.get("phone") or ""))
+        return {"intent": it, "draft": d.model_dump(), "phone_masked": L.mask_phone(phone),
+                "say": f"{name} oda WhatsApp number {L.mask_phone(phone)} ah save pannalaama?"}
     if it == "remind":
         bal = L.balance(name, user["shop_id"])
         if bal <= 0: return {"intent": it, "say": f"{name} ku kadan illa."}
-        msg = f"வணக்கம் {name}, உங்கள் பாக்கி ₹{bal}. வசதிப்படி செலுத்தவும். நன்றி - {user['shop']}"
-        return {"intent": it, "link": "https://wa.me/?text=" + quote(msg), "message": msg, "say": f"{name} ku {bal} rupees reminder ready. WhatsApp la anuppunga."}
+        customer_phone = L.customer_phone(user["shop_id"], name)
+        owner_phone = L.shop_phone(user["shop_id"])
+        msg = reminder_message(name, bal, user["shop"], owner_phone)
+        link = reminder_link(msg, customer_phone)
+        say = (f"{name} oda number illa, add pannunga. {bal} rupees reminder ready. WhatsApp la anuppunga."
+               if not customer_phone else f"{name} ku {bal} rupees reminder ready. WhatsApp la anuppunga.")
+        return {"intent": it, "link": link, "message": msg, "say": say}
     if it == "edit":
         owner(user)
         old, new = float(p.get("old") or 0), float(p.get("new") or 0)
@@ -247,12 +272,62 @@ async def parse(body: Text, request: Request):
 def commit(d: Draft, request: Request):
     user = current_user(request)
     if d.intent in ("undo", "edit", "expense"): owner(user)
+    if d.intent == "set_phone":
+        if not d.customer or not d.phone:
+            raise HTTPException(400, "Customer and phone number are required")
+        try:
+            phone = L.set_customer_phone(user["shop_id"], d.customer, d.phone)
+        except ValueError as e:
+            raise HTTPException(422, str(e))
+        L.log_activity(user, "customer_phone_updated", d.customer)
+        return {"say": f"{d.customer} oda number {L.mask_phone(phone)} save aachu."}
     if d.intent == "undo": L.undo(user["shop_id"])
     elif d.intent == "edit": L.edit(d.customer, d.old, d.new, user["shop_id"])
     else: L.add(d.intent, d.customer, d.total, d.paid, d.note, user["shop_id"], user["username"])
     L.log_activity(user, d.intent, f"{d.customer or ''} {d.total} {d.paid}")
     if d.customer: return {"say": f"Save aachu. {d.customer} balance {L.balance(d.customer, user['shop_id'])} rupees.", "balance": L.balance(d.customer, user["shop_id"])}
     return {"say": "Selavu save aachu."}
+
+
+def reminder_message(customer, balance, shop_name, owner_phone=None):
+    message = f"வணக்கம் {customer}, உங்கள் பாக்கி ₹{balance}. வசதிப்படி செலுத்தவும்."
+    if owner_phone:
+        message += f"\nகடை உரிமையாளரை +{owner_phone} என்ற எண்ணில் அழைக்கவும் அல்லது WhatsApp செய்தி அனுப்பவும்."
+    return f"{message}\nநன்றி - {shop_name}"
+
+
+def reminder_link(message, customer_phone=None):
+    target = customer_phone or ""
+    return "https://wa.me/" + target + "?text=" + quote(message)
+
+
+@app.post("/api/customer-phone")
+def update_customer_phone(body: CustomerPhone, request: Request):
+    user = current_user(request)
+    try:
+        phone = L.set_customer_phone(user["shop_id"], body.customer, body.phone)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    L.log_activity(user, "customer_phone_updated", body.customer)
+    return {"ok": True, "has_phone": bool(phone), "phone_masked": L.mask_phone(phone)}
+
+
+@app.get("/api/shop-phone")
+def get_shop_phone(request: Request):
+    user = current_user(request); owner(user)
+    phone = L.shop_phone(user["shop_id"])
+    return {"has_phone": bool(phone), "phone_masked": L.mask_phone(phone)}
+
+
+@app.post("/api/shop-phone")
+def update_shop_phone(body: ShopPhone, request: Request):
+    user = current_user(request); owner(user)
+    try:
+        phone = L.set_shop_phone(user["shop_id"], body.phone)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    L.log_activity(user, "shop_phone_updated", "Shop WhatsApp number updated")
+    return {"ok": True, "has_phone": bool(phone), "phone_masked": L.mask_phone(phone)}
 
 
 @app.get("/api/ledger")
@@ -263,7 +338,15 @@ def ledger_view(request: Request):
         cust = c.execute("SELECT customer,SUM(total-paid) bal FROM txns WHERE shop_id=? AND kind IN('sale','payment') GROUP BY lower(customer) HAVING bal!=0 ORDER BY bal DESC", (shop_id,)).fetchall()
         recent = c.execute("SELECT id,ts,customer,kind,total,paid,note,created_by FROM txns WHERE shop_id=? ORDER BY id DESC LIMIT 8", (shop_id,)).fetchall()
     finally: c.close()
-    return {"shop": user["shop"], "customers": [dict(r) for r in cust], "recent": [dict(r) for r in recent], "summary": L.summary(shop_id)}
+    owner_phone = L.shop_phone(shop_id)
+    customers = []
+    for row in cust:
+        name, balance = row["customer"], L.n(row["bal"])
+        phone = L.customer_phone(shop_id, name)
+        msg = reminder_message(name, balance, user["shop"], owner_phone)
+        customers.append({"customer": name, "bal": balance, "phone_masked": L.mask_phone(phone),
+                          "has_phone": bool(phone), "link": reminder_link(msg, phone)})
+    return {"shop": user["shop"], "customers": customers, "recent": [dict(r) for r in recent], "summary": L.summary(shop_id)}
 
 
 @app.get("/api/export.csv")

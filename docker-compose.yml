@@ -7,6 +7,8 @@ services:
       - GEMINI_API_KEY=${GEMINI_API_KEY:-}
       - GEMINI_MODEL=${GEMINI_MODEL:-gemini-2.5-flash}
       - SEED_DEMO=${SEED_DEMO:-0}
+      - DEMO_OWNER_PHONE=${DEMO_OWNER_PHONE:-}
+      - DEMO_CUSTOMER_PHONE=${DEMO_CUSTOMER_PHONE:-}
     volumes:
       - ledger:/data
 volumes:
