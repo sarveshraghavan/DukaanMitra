@@ -24,9 +24,18 @@ docker compose up --build
 
 Open **http://localhost:3000** in **Chrome** (needed for the microphone).
 
-> First load on free hosting can take about a minute.
->
-> Render's Free service has an ephemeral filesystem. Demo data is suitable for a temporary walkthrough, but ledger entries can be lost when the service sleeps, restarts or redeploys. Use persistent storage before entering real shop data.
+## Live demo
+
+**URL:** `https://<your-service>.onrender.com`
+
+Demo logins:
+
+| Username | Password | Role |
+|---|---|---|
+| `selvam` | `demo123` | Owner |
+| `kavi` | `demo123` | Cashier |
+
+The first load on Render's Free plan can take about a minute after the service wakes. The service sleeps after 15 minutes without inbound traffic, and its filesystem is ephemeral: ledger entries can be lost when it sleeps, restarts, or redeploys. This hosted copy is for demos only; **do not enter real shop data**.
 
 ### Demo accounts
 
