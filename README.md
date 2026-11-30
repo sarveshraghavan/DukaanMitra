@@ -8,7 +8,7 @@ Kirana shop owners still track sales, expenses and customer credit (*kadan*) in 
 
 The app shows the words it heard, reads back the bill (total, paid, due), and saves only after the shopkeeper says **"Aama"** or taps confirm. **"Illa"** cancels, and a spoken correction such as *"illa 600"* fixes a wrong amount. After saving, it speaks the customer's new balance and refreshes the ledger. Overdue customers can be reminded on WhatsApp with one tap.
 
-Built for the Build for Bharat hackathon. Theme: Livelihoods and small business.
+Built for **Build for Bharat — WISPRFLOW XSCALAR**. Theme: Livelihoods and small business.
 
 **Live demo:** https://dukaanmitra.onrender.com (free hosting: the first load can take about a minute, and entries are not saved permanently, see [Live demo](#live-demo)).
 
