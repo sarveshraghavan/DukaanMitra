@@ -53,19 +53,6 @@ Seeding only runs on an empty database. To reset, run `docker compose down -v` a
 7. Say **"Ravi ku reminder anuppu"** to open a ready Tamil WhatsApp message (see [WhatsApp reminders](#whatsapp-reminders)).
 8. Sign in as `selvam` (owner) to see CSV export, the activity log, undo/edit and the shop WhatsApp number.
 
-More phrases:
-
-| Say | What happens |
-|---|---|
-| `Muthu 100 kudutharu` | Records a payment |
-| `Kumar ku 2 kilo arisi 120, 1 packet oil 150, 50 kudutharu` | A multi-item bill |
-| `Ravee innum evlo kadan` | Fuzzy name match to "Ravi" |
-| `Ravi number 9000000001` | Saves Ravi's WhatsApp number (after Aama) |
-| `current bill 800 selavu` | An expense (owner only) |
-| `Ravi 200 illa 300` | Corrects a saved entry (owner only) |
-| `last entry cancel pannu` | Undo (owner only) |
-| `innaiku summary` | Spoken daily totals |
-
 ---
 
 ## Features
