@@ -218,13 +218,6 @@ Dockerfile, docker-compose.yml, render.yaml, .env.example
 - Owner-only actions are enforced on the server, not only hidden in the UI.
 - Not built yet: login attempt limits, password reset.
 
-## Known limitations
-
-- Speech accuracy varies in noisy shops and with mixed Tamil-English speech. Chrome's Tamil recognition may return Tamil script, which will not match names saved in English letters, so the **Tanglish / English** setting with English-letter names is the most reliable path today.
-- Microphone behaviour has not been tested on every phone and browser. Typed input always works.
-- Time savings for shopkeepers are a target and have not yet been measured in pilots.
-- The free hosted demo does not keep data permanently. No offline mode yet.
-
 ## Roadmap
 
 End-of-day spoken totals, supplier dues, stock and low-stock reminders, offline use, persistent hosting, more Indian languages, and an optional dedicated Indian-language speech API for better accuracy.
