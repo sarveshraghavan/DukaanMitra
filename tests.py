@@ -29,6 +29,8 @@ def check(text, **want):
         assert got.get(key) == value, f"{text!r}: {key}={got.get(key)!r}, wanted {value!r}"
 
 check("Ravi 500 rupees ku goods vanginaru, 200 kudutharu", intent="sale", customer="Ravi", total=500, paid=200)
+check("Divya amma 500 goods 200 gurudanga", intent="sale", total=500, paid=200)
+check("இவ்வா வா 500 பூட்ஸ் 200 கொடுத்தாங்க", intent="sale", total=500, paid=200)
 check("Muthu 100 kudutharu", intent="payment", customer="Muthu", paid=100)
 check("Ravi ainooru rupees ku goods vanginaru, irunooru kudutharu", intent="sale", total=500, paid=200)
 check("ரவி ௫௦௦ ரூபாய் சாமான் வாங்கினார்", intent="sale", total=500)
@@ -91,6 +93,14 @@ async def api_tests():
         cashier = httpx.AsyncClient(transport=transport, base_url="http://test")
         await owner.post("/api/login", json={"username":"selvam", "password":"demo123"})
         await cashier.post("/api/login", json={"username":"kavi", "password":"demo123"})
+        original_llm_parse = main.llm_parse
+        async def wrong_payment_parse(_text):
+            return {"intent":"payment", "customer":"Divya", "total":0, "paid":500}
+        main.llm_parse = wrong_payment_parse
+        parsed_voice = (await owner.post("/api/parse", json={"text":"இவ்வா வா 500 பூட்ஸ் 200 கொடுத்தாங்க"})).json()
+        assert parsed_voice["draft"]["intent"] == "sale"
+        assert parsed_voice["draft"]["total"] == 500 and parsed_voice["draft"]["paid"] == 200
+        main.llm_parse = original_llm_parse
         assert (await owner.get("/api/shop-phone")).json()["phone_masked"] == "90000 xxxxx"
         seeded_ravi = next(c for c in (await owner.get("/api/ledger")).json()["customers"] if c["customer"] == "Ravi")
         assert seeded_ravi["phone_masked"] == "90000 xxxxx" and "919000000001" in seeded_ravi["link"]

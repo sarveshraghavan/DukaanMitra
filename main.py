@@ -210,6 +210,11 @@ async def parse(body: Text, request: Request):
     rules = rule_parse(body.text)
     # Phone commands contain personal data; parse locally and never send them to Gemini.
     p = rules if rules.get("intent") == "set_phone" else await llm_parse(body.text) or rules
+    # If the offline parser identifies both sides of a sale, keep its amount roles.
+    # Gemini can still improve the customer/item wording, but must not turn the bill
+    # total into money received (or vice versa).
+    if rules.get("intent") == "sale" and rules.get("total") and rules.get("paid"):
+        p = {**p, "intent": "sale", "total": rules["total"], "paid": rules["paid"]}
     it, name, fuzzy = p.get("intent"), p.get("customer"), ""
     unclear = {"intent": "unknown", "say": "Puriyala. Thirumba sollunga, example: Ravi 500 goods, 200 kudutharu."}
     if it == "summary":
